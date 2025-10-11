@@ -1,0 +1,213 @@
+import express from "express";
+import dotenv from "dotenv";
+import cors from "cors";
+import axios from "axios";
+
+dotenv.config();
+
+const app = express();
+const port = process.env.PORT || 3000;
+
+app.use(cors({ origin: "*" }));
+app.use(express.json());
+
+
+// Переменные и токены
+
+let ACCESS_TOKEN = process.env.HH_ACCESS_TOKEN!;
+const REFRESH_TOKEN = process.env.HH_REFRESH_TOKEN!;
+const CLIENT_ID = process.env.HH_CLIENT_ID!;
+const CLIENT_SECRET = process.env.HH_CLIENT_SECRET!;
+const RESUME_ID = process.env.HH_RESUME_ID!;
+
+//  Функция обновления access_token
+async function refreshAccessToken() {
+    try {
+        const params = new URLSearchParams({
+            grant_type: "refresh_token",
+            refresh_token: REFRESH_TOKEN,
+            client_id: CLIENT_ID,
+            client_secret: CLIENT_SECRET,
+        });
+
+        const res = await axios.post("https://api.hh.ru/token", params.toString(), {
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        });
+
+        ACCESS_TOKEN = res.data.access_token;
+        console.log("🔄 Access token обновлён", new Date().toLocaleTimeString());
+    } catch (err: any) {
+        console.error("❌ Ошибка обновления токена:", err.response?.data || err.message);
+    }
+}
+
+// Обновляем токен каждые 30 минут
+setInterval(refreshAccessToken, 30 * 60 * 1000);
+
+//  Авторизация HH (для первого получения токена)
+
+app.get("/auth", (req, res) => {
+    const authUrl = `https://hh.ru/oauth/authorize?response_type=code&client_id=${CLIENT_ID}&redirect_uri=${process.env.HH_REDIRECT_URI}`;
+    res.redirect(authUrl);
+});
+
+app.get("/callback", async (req, res) => {
+    const code = req.query.code as string | undefined;
+    if (!code) return res.status(400).send("Code отсутствует");
+
+    try {
+        const params = new URLSearchParams({
+            grant_type: "authorization_code",
+            client_id: CLIENT_ID,
+            client_secret: CLIENT_SECRET,
+            redirect_uri: process.env.HH_REDIRECT_URI!,
+            code,
+        });
+
+        const response = await axios.post("https://api.hh.ru/token", params.toString(), {
+            headers: {
+                "Content-Type": "application/x-www-form-urlencoded",
+                "User-Agent": "hh-agent-demo/1.0",
+            },
+        });
+
+        console.log("✅ Токены получены:", response.data);
+
+        res.send(`
+      <html><body style="font-family:sans-serif">
+        <h2>Авторизация успешна ✅</h2>
+        <pre>${JSON.stringify(response.data, null, 2)}</pre>
+        <p>Скопируй <strong>access_token</strong> и <strong>refresh_token</strong> и вставь их в .env</p>
+      </body></html>
+    `);
+    } catch (err: any) {
+        console.error("❌ Ошибка при получении токена:", err.response?.data || err.message);
+        res.status(500).send(`<pre>${JSON.stringify(err.response?.data || err.message, null, 2)}</pre>`);
+    }
+});
+
+// Получение резюме
+
+app.get("/resumes", async (req, res) => {
+    try {
+        const response = await axios.get("https://api.hh.ru/resumes/mine", {
+            headers: {
+                Authorization: `Bearer ${ACCESS_TOKEN}`,
+                "User-Agent": "hh-agent-demo/1.0",
+            },
+        });
+        res.json(response.data);
+    } catch (err: any) {
+        console.error(err.response?.data || err.message);
+        res.status(500).json(err.response?.data || { message: err.message });
+    }
+});
+
+// Поиск вакансий
+app.get("/vacancies", async (req, res) => {
+    const query = (req.query.q as string) || "frontend";
+
+    try {
+        const response = await axios.get("https://api.hh.ru/vacancies", {
+            params: { text: query, per_page: 20 },
+            headers: {
+                Authorization: `Bearer ${ACCESS_TOKEN}`,
+                "User-Agent": "hh-agent-demo/1.0",
+            },
+        });
+        res.json(response.data);
+    } catch (err: any) {
+        console.error("❌ Ошибка при поиске вакансий:", err.response?.data || err.message);
+        res.status(500).json(err.response?.data || { message: err.message });
+    }
+});
+
+//  Отклик на вакансию
+app.post("/respond/:vacancyId", async (req, res) => {
+    const vacancyId = String(req.params.vacancyId);
+
+    if (!vacancyId || !RESUME_ID || !ACCESS_TOKEN) {
+        return res.status(400).json({ message: "Vacancy id, resume id или access token отсутствуют" });
+    }
+
+    try {
+        const params = new URLSearchParams();
+        params.append("vacancy_id", vacancyId);
+        params.append("resume_id", RESUME_ID);
+
+        const response = await axios.post("https://api.hh.ru/negotiations", params.toString(), {
+            headers: {
+                Authorization: `Bearer ${ACCESS_TOKEN}`,
+                "Content-Type": "application/x-www-form-urlencoded",
+                "User-Agent": "hh-agent-demo/1.0",
+            },
+        });
+
+        console.log(`✅ Отклик на вакансию ${vacancyId} выполнен`);
+        res.json({ success: true, data: response.data });
+    } catch (err: any) {
+        console.error(`❌ Ошибка отклика на вакансию ${vacancyId}:`, err.response?.data || err.message);
+        res.status(err.response?.status || 500).json(err.response?.data || { message: err.message });
+    }
+});
+
+//  Авто-отклик на удалённые вакансии
+
+const respondedVacancies = new Set<string>();
+const VACANCY_CHECK_INTERVAL = 4 * 60 * 60 * 1000; // 4 часа
+const RESPONSE_INTERVAL = 15 * 1000; // 15 секунд
+const MAX_RESPONSES = 20;
+
+async function autoRespond() {
+    console.log("🔄 Запуск авто-отклика на 20 удалённых вакансий...");
+
+    try {
+        const res = await axios.get("https://api.hh.ru/vacancies", {
+            params: { text: "frontend", per_page: 50 },
+            headers: { Authorization: `Bearer ${ACCESS_TOKEN}`, "User-Agent": "hh-agent-demo/1.0" },
+        });
+
+        const vacancies = res.data.items || [];
+        let count = 0;
+
+        for (const vac of vacancies) {
+            if (count >= MAX_RESPONSES) break;
+            if (!vac.schedule || vac.schedule.id !== "remote") continue;
+
+            const id = vac.id.toString();
+            if (respondedVacancies.has(id)) continue;
+
+            try {
+                const params = new URLSearchParams();
+                params.append("vacancy_id", id);
+                params.append("resume_id", RESUME_ID);
+
+                await axios.post("https://api.hh.ru/negotiations", params.toString(), {
+                    headers: { Authorization: `Bearer ${ACCESS_TOKEN}`, "Content-Type": "application/x-www-form-urlencoded" },
+                });
+
+                console.log(`✅ Авто-отклик на вакансию ${id} прошёл успешно`);
+                respondedVacancies.add(id);
+                count++;
+            } catch (err: any) {
+                console.error(`❌ Ошибка отклика на вакансию ${id}:`, err.response?.data || err.message);
+            }
+
+            await new Promise((resolve) => setTimeout(resolve, RESPONSE_INTERVAL));
+        }
+
+        console.log(`🔹 Авто-отклик завершён. Всего откликов: ${count}`);
+    } catch (err: any) {
+        console.error("❌ Ошибка при получении вакансий для авто-отклика:", err.response?.data || err.message);
+    }
+}
+
+// Старт авто-отклика и повтор каждые 4 часа
+autoRespond();
+setInterval(autoRespond, VACANCY_CHECK_INTERVAL);
+
+
+// Старт сервера
+app.listen(port, () => {
+    console.log(`🚀 Сервер запущен: http://localhost:${port}`);
+});
