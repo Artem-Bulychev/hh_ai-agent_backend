@@ -134,6 +134,10 @@ app.post("/respond/:vacancyId", async (req, res) => {
         const params = new URLSearchParams();
         params.append("vacancy_id", vacancyId);
         params.append("resume_id", RESUME_ID);
+        params.append(
+            "message",
+            `Здравствуйте! Меня очень заинтересовала ваша вакансия, и я хотел бы предложить свои навыки для работы в вашей команде. Буду рад подробнее обсудить моё резюме. Спасибо!`
+        );
 
         const response = await axios.post("https://api.hh.ru/negotiations", params.toString(), {
             headers: {
@@ -141,9 +145,10 @@ app.post("/respond/:vacancyId", async (req, res) => {
                 "Content-Type": "application/x-www-form-urlencoded",
                 "User-Agent": "hh-agent-demo/1.0",
             },
+            params: { message: "Здравствуйте! Меня заинтересовала ваша вакансия, буду рад обсудить возможности сотрудничества." }
         });
 
-        console.log(`✅ Отклик на вакансию ${vacancyId} выполнен`);
+        console.log(`✅ Отклик на вакансию ${vacancyId} с сопроводительным письмом выполнен`);
         res.json({ success: true, data: response.data });
     } catch (err: any) {
         console.error(`❌ Ошибка отклика на вакансию ${vacancyId}:`, err.response?.data || err.message);
@@ -154,7 +159,7 @@ app.post("/respond/:vacancyId", async (req, res) => {
 //  Авто-отклик на удалённые вакансии
 
 const respondedVacancies = new Set<string>();
-const VACANCY_CHECK_INTERVAL = 4 * 60 * 60 * 1000; // 4 часа
+const VACANCY_CHECK_INTERVAL = 8 * 60 * 60 * 1000; // 8 часов
 const RESPONSE_INTERVAL = 15 * 1000; // 15 секунд
 const MAX_RESPONSES = 20;
 
