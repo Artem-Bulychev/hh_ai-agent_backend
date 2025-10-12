@@ -250,8 +250,8 @@ async function autoRespond() {
 }
 
 // Старт авто-отклика и повтор каждые 8 часов
-autoRespond();
-setInterval(autoRespond, VACANCY_CHECK_INTERVAL);
+// autoRespond();
+// setInterval(autoRespond, VACANCY_CHECK_INTERVAL);
 
 // =====================================================
 // Endpoint для фронта с логами
@@ -268,18 +268,14 @@ app.get("/logs", (req, res) => {
 app.get("/run-bot", async (req, res) => {
     try {
         console.log("⏰ Manual run triggered via /run-bot");
-        res.status(200).send("🤖 Auto-respond job started!"); // короткий ответ для Cron
-
-        // Запуск в фоне, чтобы Render не ждал завершения
-        setTimeout(async () => {
-            await autoRespond();
-        }, 1000);
-
+        await autoRespond();
+        res.status(200).json({ message: "Robot run triggered successfully" });
     } catch (err: any) {
         console.error("❌ Error during manual run:", err.message);
         res.status(500).json({ error: err.message });
     }
 });
+
 
 
 
