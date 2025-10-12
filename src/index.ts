@@ -264,6 +264,18 @@ app.get("/logs", (req, res) => {
     });
 });
 
+// ✅ Ручной запуск авто-бота (для Render Cron Job)
+app.get("/run-bot", async (req, res) => {
+    try {
+        console.log("⏰ Manual run triggered via /run-bot");
+        await autoRespond();
+        res.status(200).json({ message: "Robot run triggered successfully" });
+    } catch (err: any) {
+        console.error("❌ Error during manual run:", err.message);
+        res.status(500).json({ error: err.message });
+    }
+});
+
 // =====================================================
 // Старт сервера
 // =====================================================
