@@ -300,9 +300,14 @@ app.get("/logs", (req, res) => {
 });
 
 app.get("/run-bot", (req, res) => {
-    res.status(200).json({ message: "🤖 Auto-respond started in background" });
-    res.end();
-    autoRespond().catch(console.error);
+    res.status(204).end(); // мгновенный ответ
+    setImmediate(async () => {
+        try {
+            await autoRespond();
+        } catch (err) {
+            console.error("AutoRespond error:", err);
+        }
+    });
 });
 
 
