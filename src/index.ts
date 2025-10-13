@@ -300,13 +300,9 @@ app.get("/logs", (req, res) => {
 });
 
 app.get("/run-bot", (req, res) => {
-    console.log("⏰ Manual run triggered via /run-bot");
     res.status(200).json({ message: "🤖 Auto-respond started in background" });
-
-    // запускаем авто-отклик в фоне, не блокируя HTTP-ответ
-    autoRespond().catch((err) => {
-        console.error("❌ Ошибка при фоновом запуске авто-бота:", err.message);
-    });
+    res.end();
+    autoRespond().catch(console.error);
 });
 
 
