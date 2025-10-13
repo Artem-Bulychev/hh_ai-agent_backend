@@ -216,68 +216,77 @@ async function autoRespond() {
     autoRespondRuns++;
     lastRunTime = new Date().toISOString();
 
-    console.log("🔄 Запуск авто-отклика на 20 удалённых вакансий...");
+    console.log("🔄 Запуск авто-отклика на 20 удалённых вакансий (до 300 проверок)...");
+
+    let totalVacancies = 0;
+    let count = 0;
 
     try {
-        const res = await axios.get("https://api.hh.ru/vacancies", {
-            params: { text: "frontend", per_page: 50 },
-            headers: { Authorization: `Bearer ${ACCESS_TOKEN}`, "User-Agent": "hh-agent-demo/1.0" },
-        });
+        // Перебор первых 3 страниц (0, 1, 2)
+        for (let page = 0; page < 3; page++) {
+            if (count >= MAX_RESPONSES) break; // если уже сделали 20 откликов — выходим
 
-        const vacancies = res.data.items || [];
-        let count = 0;
+            const res = await axios.get("https://api.hh.ru/vacancies", {
+                params: { text: "frontend", per_page: 100, page },
+                headers: { Authorization: `Bearer ${ACCESS_TOKEN}`, "User-Agent": "hh-agent-demo/1.0" },
+            });
 
-        for (const vac of vacancies) {
-            if (count >= MAX_RESPONSES) break;
-            if (!vac.schedule || vac.schedule.id !== "remote") continue;
+            const vacancies = res.data.items || [];
+            totalVacancies += vacancies.length;
 
-            const id = vac.id.toString();
-            if (respondedVacancies.has(id)) continue;
+            for (const vac of vacancies) {
+                if (count >= MAX_RESPONSES) break;
+                if (!vac.schedule || vac.schedule.id !== "remote") continue;
 
-            const coverLetter = `Здравствуйте! Меня очень заинтересовала ваша вакансия.`;
+                const id = vac.id.toString();
+                if (respondedVacancies.has(id)) continue;
 
-            try {
-                const params = new URLSearchParams();
-                params.append("vacancy_id", id);
-                params.append("resume_id", RESUME_ID);
-                params.append("message", coverLetter);
+                const coverLetter = `Здравствуйте! Меня очень заинтересовала ваша вакансия.`;
 
-                await axios.post("https://api.hh.ru/negotiations", params.toString(), {
-                    headers: { Authorization: `Bearer ${ACCESS_TOKEN}`, "Content-Type": "application/x-www-form-urlencoded" },
-                });
+                try {
+                    const params = new URLSearchParams();
+                    params.append("vacancy_id", id);
+                    params.append("resume_id", RESUME_ID);
+                    params.append("message", coverLetter);
 
-                logs.push({
-                    id: Math.random().toString(36).substring(2, 9),
-                    vacancyId: id,
-                    timestamp: new Date().toISOString(),
-                    status: "success",
-                });
-                saveLogs();
+                    await axios.post("https://api.hh.ru/negotiations", params.toString(), {
+                        headers: { Authorization: `Bearer ${ACCESS_TOKEN}`, "Content-Type": "application/x-www-form-urlencoded" },
+                    });
 
-                console.log(`✅ Авто-отклик на вакансию ${id} прошёл успешно`);
-                respondedVacancies.add(id);
-                count++;
-            } catch (err: any) {
-                logs.push({
-                    id: Math.random().toString(36).substring(2, 9),
-                    vacancyId: id,
-                    timestamp: new Date().toISOString(),
-                    status: "fail",
-                    error: err.response?.data?.description || err.message,
-                });
-                saveLogs();
+                    logs.push({
+                        id: Math.random().toString(36).substring(2, 9),
+                        vacancyId: id,
+                        timestamp: new Date().toISOString(),
+                        status: "success",
+                    });
+                    saveLogs();
 
-                console.error(`❌ Ошибка отклика на вакансию ${id}:`, err.response?.data || err.message);
+                    console.log(`✅ Авто-отклик на вакансию ${id} прошёл успешно`);
+                    respondedVacancies.add(id);
+                    count++;
+                } catch (err: any) {
+                    logs.push({
+                        id: Math.random().toString(36).substring(2, 9),
+                        vacancyId: id,
+                        timestamp: new Date().toISOString(),
+                        status: "fail",
+                        error: err.response?.data?.description || err.message,
+                    });
+                    saveLogs();
+
+                    console.error(`❌ Ошибка отклика на вакансию ${id}:`, err.response?.data || err.message);
+                }
+
+                await new Promise((resolve) => setTimeout(resolve, RESPONSE_INTERVAL)); // пауза 15 секунд
             }
-
-            await new Promise((resolve) => setTimeout(resolve, RESPONSE_INTERVAL));
         }
 
-        console.log(`🔹 Авто-отклик завершён. Всего откликов: ${count}`);
+        console.log(`🔹 Авто-отклик завершён. Проверено ${totalVacancies} вакансий, откликов: ${count}`);
     } catch (err: any) {
         console.error("❌ Ошибка при получении вакансий:", err.response?.data || err.message);
     }
 }
+
 
 // =====================================================
 // 🌐 Endpoint для фронта
@@ -290,19 +299,16 @@ app.get("/logs", (req, res) => {
     });
 });
 
-app.get("/run-bot", async (req, res) => {
+app.get("/run-bot", (req, res) => {
     console.log("⏰ Manual run triggered via /run-bot");
+    res.status(200).json({ message: "🤖 Auto-respond started in background" });
 
-    // Отвечаем сразу, чтобы cron-job.org не ждал
-    res.status(200).json({ message: "Robot run started in background" });
-
-    // А бот запускаем асинхронно
-    try {
-        await autoRespond();
-    } catch (err: any) {
-        console.error("❌ Ошибка при запуске авто-бота:", err.message);
-    }
+    // запускаем авто-отклик в фоне, не блокируя HTTP-ответ
+    autoRespond().catch((err) => {
+        console.error("❌ Ошибка при фоновом запуске авто-бота:", err.message);
+    });
 });
+
 
 // =====================================================
 // 🚀 Старт сервера
