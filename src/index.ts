@@ -4,6 +4,7 @@ import cors from "cors";
 import axios from "axios";
 import fs from "fs";
 import path from "path";
+import { fork } from "child_process";
 
 dotenv.config();
 
@@ -300,30 +301,11 @@ app.get("/logs", (req, res) => {
 });
 
 app.get("/run-bot", (req, res) => {
-    // 1️⃣ мгновенный ответ cron, без тела
-    res.status(204).end();
+    res.status(204).end(); // мгновенный ответ cron
 
-    // 2️⃣ запуск авто-отклика в фоне без блокировки
-    setImmediate(async () => {
-        try {
-            // отключаем логи, чтобы cron не "видел" вывод
-            const originalLog = console.log;
-            const originalError = console.error;
-            console.log = () => {};
-            console.error = () => {};
-
-            await autoRespond();
-
-            // восстанавливаем логи после выполнения
-            console.log = originalLog;
-            console.error = originalError;
-        } catch (err) {
-            // сюда логи выводим только локально
-            console.error("AutoRespond error:", err);
-        }
-    });
+    const botPath = path.join(__dirname, "autoRespond.js"); // путь к скомпилированному файлу (TypeScript → JS)
+    fork(botPath); // запускаем бота в отдельном процессе
 });
-
 
 
 // =====================================================
