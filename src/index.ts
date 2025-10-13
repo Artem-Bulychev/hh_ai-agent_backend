@@ -2,6 +2,8 @@ import express from "express";
 import dotenv from "dotenv";
 import cors from "cors";
 import axios from "axios";
+import fs from "fs";
+import path from "path";
 
 dotenv.config();
 
@@ -12,7 +14,7 @@ app.use(cors({ origin: "*" }));
 app.use(express.json());
 
 // =====================================================
-// Переменные и токены
+// 🔧 Переменные и токены
 // =====================================================
 let ACCESS_TOKEN = process.env.HH_ACCESS_TOKEN!;
 const REFRESH_TOKEN = process.env.HH_REFRESH_TOKEN!;
@@ -20,7 +22,9 @@ const CLIENT_ID = process.env.HH_CLIENT_ID!;
 const CLIENT_SECRET = process.env.HH_CLIENT_SECRET!;
 const RESUME_ID = process.env.HH_RESUME_ID!;
 
-// Логи для фронта
+// =====================================================
+// 📂 Логирование — сохраняем в logs.json
+// =====================================================
 interface VacancyResponseLog {
     id: string;
     vacancyId: string;
@@ -28,12 +32,34 @@ interface VacancyResponseLog {
     status: "success" | "fail";
     error?: string;
 }
-const logs: VacancyResponseLog[] = [];
+
+const LOGS_FILE = path.join(process.cwd(), "logs.json");
+let logs: VacancyResponseLog[] = [];
+
+// Загружаем старые логи при запуске
+try {
+    if (fs.existsSync(LOGS_FILE)) {
+        logs = JSON.parse(fs.readFileSync(LOGS_FILE, "utf8"));
+        console.log(`📜 Загружено логов: ${logs.length}`);
+    }
+} catch (err) {
+    console.error("❌ Ошибка чтения logs.json:", err);
+}
+
+// Функция сохранения логов
+function saveLogs() {
+    try {
+        fs.writeFileSync(LOGS_FILE, JSON.stringify(logs, null, 2));
+    } catch (err) {
+        console.error("❌ Ошибка сохранения логов:", err);
+    }
+}
+
 let autoRespondRuns = 0;
 let lastRunTime = "";
 
 // =====================================================
-// Функция обновления access_token
+// ♻️ Обновление access_token
 // =====================================================
 async function refreshAccessToken() {
     try {
@@ -57,7 +83,7 @@ async function refreshAccessToken() {
 setInterval(refreshAccessToken, 30 * 60 * 1000);
 
 // =====================================================
-// Авторизация HH
+// 🔐 Авторизация HH
 // =====================================================
 app.get("/auth", (req, res) => {
     const authUrl = `https://hh.ru/oauth/authorize?response_type=code&client_id=${CLIENT_ID}&redirect_uri=${process.env.HH_REDIRECT_URI}`;
@@ -90,7 +116,7 @@ app.get("/callback", async (req, res) => {
             <html><body style="font-family:sans-serif">
             <h2>Авторизация успешна ✅</h2>
             <pre>${JSON.stringify(response.data, null, 2)}</pre>
-            <p>Скопируй <strong>access_token</strong> и <strong>refresh_token</strong> и вставь их в .env</p>
+            <p>Скопируй <strong>access_token</strong> и <strong>refresh_token</strong> в .env</p>
             </body></html>
         `);
     } catch (err: any) {
@@ -100,7 +126,7 @@ app.get("/callback", async (req, res) => {
 });
 
 // =====================================================
-// Получение резюме
+// 📄 Получение резюме
 // =====================================================
 app.get("/resumes", async (req, res) => {
     try {
@@ -115,7 +141,7 @@ app.get("/resumes", async (req, res) => {
 });
 
 // =====================================================
-// Поиск вакансий
+// 🔎 Поиск вакансий
 // =====================================================
 app.get("/vacancies", async (req, res) => {
     const query = (req.query.q as string) || "frontend";
@@ -132,7 +158,7 @@ app.get("/vacancies", async (req, res) => {
 });
 
 // =====================================================
-// Отклик на вакансию с сопроводительным письмом
+// 💬 Отклик на вакансию
 // =====================================================
 app.post("/respond/:vacancyId", async (req, res) => {
     const vacancyId = String(req.params.vacancyId);
@@ -141,7 +167,7 @@ app.post("/respond/:vacancyId", async (req, res) => {
         return res.status(400).json({ message: "Vacancy id, resume id или access token отсутствуют" });
     }
 
-    const coverLetter = `Здравствуйте! Меня очень заинтересовала ваша вакансия, и я хотел бы предложить свои навыки для работы в вашей команде. Буду рад подробнее обсудить моё резюме. Спасибо!`;
+    const coverLetter = `Здравствуйте! Меня очень заинтересовала ваша вакансия, и я хотел бы предложить свои навыки для работы в вашей команде.`;
 
     try {
         const params = new URLSearchParams();
@@ -159,6 +185,7 @@ app.post("/respond/:vacancyId", async (req, res) => {
             timestamp: new Date().toISOString(),
             status: "success",
         });
+        saveLogs();
 
         console.log(`✅ Отклик на вакансию ${vacancyId} выполнен`);
         res.json({ success: true, data: response.data });
@@ -170,6 +197,7 @@ app.post("/respond/:vacancyId", async (req, res) => {
             status: "fail",
             error: err.response?.data?.description || err.message,
         });
+        saveLogs();
 
         console.error(`❌ Ошибка отклика на вакансию ${vacancyId}:`, err.response?.data || err.message);
         res.status(err.response?.status || 500).json(err.response?.data || { message: err.message });
@@ -177,7 +205,7 @@ app.post("/respond/:vacancyId", async (req, res) => {
 });
 
 // =====================================================
-// Авто-отклик на удалённые вакансии
+// 🤖 Авто-отклик на удалённые вакансии
 // =====================================================
 const respondedVacancies = new Set<string>();
 const VACANCY_CHECK_INTERVAL = 8 * 60 * 60 * 1000; // 8 часов
@@ -206,7 +234,7 @@ async function autoRespond() {
             const id = vac.id.toString();
             if (respondedVacancies.has(id)) continue;
 
-            const coverLetter = `Здравствуйте! Меня очень заинтересовала ваша вакансия, и я хотел бы предложить свои навыки для работы в вашей команде. Буду рад подробнее обсудить моё резюме. Спасибо!`;
+            const coverLetter = `Здравствуйте! Меня очень заинтересовала ваша вакансия.`;
 
             try {
                 const params = new URLSearchParams();
@@ -224,6 +252,7 @@ async function autoRespond() {
                     timestamp: new Date().toISOString(),
                     status: "success",
                 });
+                saveLogs();
 
                 console.log(`✅ Авто-отклик на вакансию ${id} прошёл успешно`);
                 respondedVacancies.add(id);
@@ -236,6 +265,7 @@ async function autoRespond() {
                     status: "fail",
                     error: err.response?.data?.description || err.message,
                 });
+                saveLogs();
 
                 console.error(`❌ Ошибка отклика на вакансию ${id}:`, err.response?.data || err.message);
             }
@@ -245,16 +275,12 @@ async function autoRespond() {
 
         console.log(`🔹 Авто-отклик завершён. Всего откликов: ${count}`);
     } catch (err: any) {
-        console.error("❌ Ошибка при получении вакансий для авто-отклика:", err.response?.data || err.message);
+        console.error("❌ Ошибка при получении вакансий:", err.response?.data || err.message);
     }
 }
 
-// Старт авто-отклика и повтор каждые 8 часов
-// autoRespond();
-// setInterval(autoRespond, VACANCY_CHECK_INTERVAL);
-
 // =====================================================
-// Endpoint для фронта с логами
+// 🌐 Endpoint для фронта
 // =====================================================
 app.get("/logs", (req, res) => {
     res.json({
@@ -264,23 +290,22 @@ app.get("/logs", (req, res) => {
     });
 });
 
-// ✅ Ручной запуск авто-бота (для Render Cron Job и тестов)
 app.get("/run-bot", async (req, res) => {
+    console.log("⏰ Manual run triggered via /run-bot");
+
+    // Отвечаем сразу, чтобы cron-job.org не ждал
+    res.status(200).json({ message: "Robot run started in background" });
+
+    // А бот запускаем асинхронно
     try {
-        console.log("⏰ Manual run triggered via /run-bot");
         await autoRespond();
-        res.status(200).json({ message: "Robot run triggered successfully" });
     } catch (err: any) {
-        console.error("❌ Error during manual run:", err.message);
-        res.status(500).json({ error: err.message });
+        console.error("❌ Ошибка при запуске авто-бота:", err.message);
     }
 });
 
-
-
-
 // =====================================================
-// Старт сервера
+// 🚀 Старт сервера
 // =====================================================
 app.listen(port, () => {
     console.log(`🚀 Сервер запущен: http://localhost:${port}`);
