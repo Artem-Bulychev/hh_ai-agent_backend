@@ -4,7 +4,6 @@ import cors from "cors";
 import axios from "axios";
 import fs from "fs";
 import path from "path";
-import { spawn } from "child_process";
 
 dotenv.config();
 
@@ -301,16 +300,38 @@ app.get("/logs", (req, res) => {
 });
 
 app.get("/run-bot", (req, res) => {
-    res.status(204).end(); // cron-job получает мгновенный ответ
+    // мгновенный ответ cron, без тела и без вывода
+    res.status(204).end();
 
-    // запускаем отдельный node-процесс с чистым worker-файлом
-    const bot = spawn("node", ["./dist/autoRespond.js"], {
-        detached: true,
-        stdio: "ignore", // не держит процесс открытым
-    });
+    // фоновой запуск без логов и без зацикливания
+    (async () => {
+        try {
+            // временно полностью отключаем любой вывод
+            const noop = () => {};
+            const original = {
+                log: console.log,
+                error: console.error,
+                warn: console.warn,
+                info: console.info,
+            };
+            console.log = noop;
+            console.error = noop;
+            console.warn = noop;
+            console.info = noop;
 
-    bot.unref(); // позволяет родителю завершиться, не дожидаясь воркера
+            await autoRespond(); // выполняем один цикл автооткликов
+
+            // восстанавливаем консоль после выполнения
+            console.log = original.log;
+            console.error = original.error;
+            console.warn = original.warn;
+            console.info = original.info;
+        } catch {
+            // ничего не логируем сюда — cron не должен видеть даже ошибок
+        }
+    })();
 });
+
 
 
 
