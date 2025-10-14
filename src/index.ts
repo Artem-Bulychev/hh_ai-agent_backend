@@ -4,7 +4,7 @@ import cors from "cors";
 import axios from "axios";
 import fs from "fs";
 import path from "path";
-import { fork } from "child_process";
+import { spawn } from "child_process";
 
 dotenv.config();
 
@@ -301,11 +301,17 @@ app.get("/logs", (req, res) => {
 });
 
 app.get("/run-bot", (req, res) => {
-    res.status(204).end(); // мгновенный ответ cron
+    res.status(204).end(); // cron-job получает мгновенный ответ
 
-    const botPath = path.join(__dirname, "autoRespond.js"); // путь к скомпилированному файлу (TypeScript → JS)
-    fork(botPath); // запускаем бота в отдельном процессе
+    // запускаем отдельный node-процесс с чистым worker-файлом
+    const bot = spawn("node", ["./dist/autoRespond.js"], {
+        detached: true,
+        stdio: "ignore", // не держит процесс открытым
+    });
+
+    bot.unref(); // позволяет родителю завершиться, не дожидаясь воркера
 });
+
 
 
 // =====================================================
