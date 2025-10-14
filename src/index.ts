@@ -300,7 +300,8 @@ app.get("/logs", (req, res) => {
 });
 
 app.get("/run-bot", (req, res) => {
-    res.status(204).end(); // мгновенный ответ
+    console.log("🔥 /run-bot вызван в", new Date().toLocaleTimeString());
+    res.status(204).end();
     setImmediate(async () => {
         try {
             await autoRespond();
@@ -309,6 +310,7 @@ app.get("/run-bot", (req, res) => {
         }
     });
 });
+
 
 
 // =====================================================
