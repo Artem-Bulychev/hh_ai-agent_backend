@@ -300,38 +300,29 @@ app.get("/logs", (req, res) => {
 });
 
 app.get("/run-bot", (req, res) => {
-    // мгновенный ответ cron, без тела и без вывода
+    // 1️⃣ мгновенный ответ cron, без тела
     res.status(204).end();
 
-    // фоновой запуск без логов и без зацикливания
-    (async () => {
+    // 2️⃣ запуск авто-отклика в фоне без блокировки
+    setImmediate(async () => {
         try {
-            // временно полностью отключаем любой вывод
-            const noop = () => {};
-            const original = {
-                log: console.log,
-                error: console.error,
-                warn: console.warn,
-                info: console.info,
-            };
-            console.log = noop;
-            console.error = noop;
-            console.warn = noop;
-            console.info = noop;
+            // отключаем логи, чтобы cron не "видел" вывод
+            const originalLog = console.log;
+            const originalError = console.error;
+            console.log = () => {};
+            console.error = () => {};
 
-            await autoRespond(); // выполняем один цикл автооткликов
+            await autoRespond();
 
-            // восстанавливаем консоль после выполнения
-            console.log = original.log;
-            console.error = original.error;
-            console.warn = original.warn;
-            console.info = original.info;
-        } catch {
-            // ничего не логируем сюда — cron не должен видеть даже ошибок
+            // восстанавливаем логи после выполнения
+            console.log = originalLog;
+            console.error = originalError;
+        } catch (err) {
+            // сюда логи выводим только локально
+            console.error("AutoRespond error:", err);
         }
-    })();
+    });
 });
-
 
 
 
