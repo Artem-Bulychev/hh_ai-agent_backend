@@ -300,30 +300,15 @@ app.get("/logs", (req, res) => {
 });
 
 app.get("/run-bot", (req, res) => {
-    // 1️⃣ мгновенный ответ cron, без тела
-    res.status(204).end();
-
-    // 2️⃣ запуск авто-отклика в фоне без блокировки
+    res.status(204).end(); // мгновенный ответ
     setImmediate(async () => {
         try {
-            // отключаем логи, чтобы cron не "видел" вывод
-            const originalLog = console.log;
-            const originalError = console.error;
-            console.log = () => {};
-            console.error = () => {};
-
             await autoRespond();
-
-            // восстанавливаем логи после выполнения
-            console.log = originalLog;
-            console.error = originalError;
         } catch (err) {
-            // сюда логи выводим только локально
             console.error("AutoRespond error:", err);
         }
     });
 });
-
 
 
 // =====================================================
