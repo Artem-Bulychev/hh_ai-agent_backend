@@ -304,9 +304,8 @@ async function autoRespond() {
 // =====================================================
 // 🌐 Endpoint для фронта — логи
 // =====================================================
-app.get("/logs", (req, res) => {
+app.get("/logs", async (req, res) => {
     try {
-        // @ts-ignore
         const result = await db.query("SELECT * FROM responses ORDER BY id DESC");
         const allResponses = result.rows;
 
@@ -316,7 +315,6 @@ app.get("/logs", (req, res) => {
         res.json({
             logs: allResponses,
             runCount: allResponses.length,
-            // @ts-ignore
             lastRun: allResponses.length > 0 ? allResponses[allResponses.length - 1].created_at : null,
             totalSuccess,
             totalFail,
@@ -326,6 +324,7 @@ app.get("/logs", (req, res) => {
         res.status(500).json({ message: "Ошибка получения логов" });
     }
 });
+
 
 // =====================================================
 // 📊 Аналитика
