@@ -4,6 +4,8 @@ import cors from "cors";
 import axios from "axios";
 import fs from "fs";
 import path from "path";
+// @ts-ignore
+import db from "../db.js";
 
 dotenv.config();
 
@@ -212,78 +214,82 @@ const VACANCY_CHECK_INTERVAL = 8 * 60 * 60 * 1000; // 8 часов
 const RESPONSE_INTERVAL = 15 * 1000; // 15 секунд
 const MAX_RESPONSES = 20;
 
+let isBotRunning = false;
+
 async function autoRespond() {
+    if (isBotRunning) {
+        console.log("⚠️ Бот уже запущен, повторный запуск пропущен.");
+        return;
+    }
+
+    isBotRunning = true;
     autoRespondRuns++;
     lastRunTime = new Date().toISOString();
 
-    console.log("🔄 Запуск авто-отклика на 20 удалённых вакансий (до 300 проверок)...");
-
-    let totalVacancies = 0;
-    let count = 0;
-
+    console.log("🤖 Авто-отклик запущен...");
     try {
-        // Перебор первых 3 страниц (0, 1, 2)
-        for (let page = 0; page < 3; page++) {
-            if (count >= MAX_RESPONSES) break; // если уже сделали 20 откликов — выходим
+        const { data } = await axios.get("https://api.hh.ru/vacancies", {
+            params: { text: "frontend", per_page: 50 },
+            headers: { Authorization: `Bearer ${ACCESS_TOKEN}`, "User-Agent": "hh-agent-demo/1.0" },
+        });
 
-            const res = await axios.get("https://api.hh.ru/vacancies", {
-                params: { text: "frontend", per_page: 100, page },
-                headers: { Authorization: `Bearer ${ACCESS_TOKEN}`, "User-Agent": "hh-agent-demo/1.0" },
-            });
+        const vacancies = data.items || [];
+        let responses = 0;
 
-            const vacancies = res.data.items || [];
-            totalVacancies += vacancies.length;
+        for (const vac of vacancies) {
+            if (responses >= MAX_RESPONSES) break;
+            if (!vac.schedule || vac.schedule.id !== "remote") continue;
 
-            for (const vac of vacancies) {
-                if (count >= MAX_RESPONSES) break;
-                if (!vac.schedule || vac.schedule.id !== "remote") continue;
+            const id = vac.id.toString();
+            if (respondedVacancies.has(id)) continue;
 
-                const id = vac.id.toString();
-                if (respondedVacancies.has(id)) continue;
+            let status: "success" | "fail" = "fail";
 
-                const coverLetter = `Здравствуйте! Меня очень заинтересовала ваша вакансия.`;
+            try {
+                const params = new URLSearchParams();
+                params.append("vacancy_id", id);
+                params.append("resume_id", RESUME_ID);
+                params.append("message", "Здравствуйте! Меня заинтересовала ваша вакансия.");
 
-                try {
-                    const params = new URLSearchParams();
-                    params.append("vacancy_id", id);
-                    params.append("resume_id", RESUME_ID);
-                    params.append("message", coverLetter);
+                await axios.post("https://api.hh.ru/negotiations", params.toString(), {
+                    headers: { Authorization: `Bearer ${ACCESS_TOKEN}`, "Content-Type": "application/x-www-form-urlencoded" },
+                });
 
-                    await axios.post("https://api.hh.ru/negotiations", params.toString(), {
-                        headers: { Authorization: `Bearer ${ACCESS_TOKEN}`, "Content-Type": "application/x-www-form-urlencoded" },
-                    });
+                status = "success";
+                logs.push({
+                    id: Math.random().toString(36).substring(2, 9),
+                    vacancyId: id,
+                    timestamp: new Date().toISOString(),
+                    status,
+                });
 
-                    logs.push({
-                        id: Math.random().toString(36).substring(2, 9),
-                        vacancyId: id,
-                        timestamp: new Date().toISOString(),
-                        status: "success",
-                    });
-                    saveLogs();
+                db.prepare(
+                    "INSERT INTO responses (vacancy, company, status) VALUES (?, ?, ?)"
+                ).run(vac.name, vac.employer?.name || "Неизвестно", status);
 
-                    console.log(`✅ Авто-отклик на вакансию ${id} прошёл успешно`);
-                    respondedVacancies.add(id);
-                    count++;
-                } catch (err: any) {
-                    logs.push({
-                        id: Math.random().toString(36).substring(2, 9),
-                        vacancyId: id,
-                        timestamp: new Date().toISOString(),
-                        status: "fail",
-                        error: err.response?.data?.description || err.message,
-                    });
-                    saveLogs();
-
-                    console.error(`❌ Ошибка отклика на вакансию ${id}:`, err.response?.data || err.message);
-                }
-
-                await new Promise((resolve) => setTimeout(resolve, RESPONSE_INTERVAL)); // пауза 15 секунд
+                respondedVacancies.add(id);
+                responses++;
+            } catch (err: any) {
+                logs.push({
+                    id: Math.random().toString(36).substring(2, 9),
+                    vacancyId: id,
+                    timestamp: new Date().toISOString(),
+                    status: "fail",
+                    error: err.response?.data?.description || err.message,
+                });
             }
+
+            saveLogs();
+            await new Promise((r) => setTimeout(r, RESPONSE_INTERVAL));
         }
 
-        console.log(`🔹 Авто-отклик завершён. Проверено ${totalVacancies} вакансий, откликов: ${count}`);
-    } catch (err: any) {
-        console.error("❌ Ошибка при получении вакансий:", err.response?.data || err.message);
+
+        console.log(`✅ Завершено: ${responses} откликов отправлено.`);
+    } catch (err) {
+        console.error("❌ Ошибка автоответчика:", err);
+    } finally {
+        isBotRunning = false;
+        botStatus = "done";
     }
 }
 
@@ -299,16 +305,23 @@ app.get("/logs", (req, res) => {
     });
 });
 
-app.get("/run-bot", (req, res) => {
-    console.log("🔥 /run-bot вызван в", new Date().toLocaleTimeString());
-    res.status(204).end();
+let botStatus = "idle";
+app.get("/run-bot", async (req, res) => {
+    if (isBotRunning) {
+        return res.status(409).json({ status: "already_running" });
+    }
+
+    botStatus = "running";
+    res.json({ status: "started" });
+
     setImmediate(async () => {
-        try {
-            await autoRespond();
-        } catch (err) {
-            console.error("AutoRespond error:", err);
-        }
+        await autoRespond();
+        botStatus = "done";
     });
+});
+
+app.get("/bot-status", (req, res) => {
+    res.json({ status: botStatus });
 });
 
 
