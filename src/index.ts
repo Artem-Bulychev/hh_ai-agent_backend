@@ -295,59 +295,73 @@ async function autoRespond() {
 
 
 // =====================================================
-// 🌐 Endpoint для фронта
+// 🌐 Endpoint для фронта — логи
 // =====================================================
 app.get("/logs", (req, res) => {
-    const allResponses = db.prepare("SELECT * FROM responses").all();
-    const totalSuccess = allResponses.filter((r: any) => r.status === "success").length;
-    const totalFail = allResponses.filter((r: any) => r.status === "fail").length;
-    res.json({
-        logs: allResponses,
-        runCount: autoRespondRuns,
-        lastRun: lastRunTime,
-        totalSuccess,
-        totalFail,
-    });
+    try {
+        const allResponses = db.prepare("SELECT * FROM responses ORDER BY id DESC").all();
+
+        const totalSuccess = allResponses.filter((r: any) => r.status === "success").length;
+        const totalFail = allResponses.filter((r: any) => r.status === "fail").length;
+
+        res.json({
+            logs: allResponses,
+            runCount: allResponses.length,
+            lastRun: allResponses.length > 0 ? allResponses[allResponses.length - 1].created_at : null,
+            totalSuccess,
+            totalFail,
+        });
+    } catch (err) {
+        console.error("❌ Ошибка получения логов из БД:", err);
+        res.status(500).json({ message: "Ошибка получения логов" });
+    }
 });
 
 // =====================================================
 // 📊 Аналитика
 // =====================================================
 app.get("/analytics", (req, res) => {
-    const allResponses = db.prepare("SELECT * FROM responses").all();
+    try {
+        const allResponses = db.prepare("SELECT * FROM responses").all();
 
-    const byDay: { date: string; success_count: number }[] = [];
-    const dayMap: Record<string, number> = {};
+        // 📅 Успешные отклики по дням
+        const dayMap: Record<string, number> = {};
+        allResponses.forEach((r: any) => {
+            if (r.status !== "success") return;
+            const day = new Date(r.created_at).toISOString().split("T")[0];
+            dayMap[day] = (dayMap[day] || 0) + 1;
+        });
 
-    allResponses.forEach((r: any) => {
-        if (r.status !== "success") return;
-        const day = new Date(r.created_at).toISOString().split("T")[0];
-        dayMap[day] = (dayMap[day] || 0) + 1;
-    });
+        const byDay = Object.keys(dayMap)
+            .sort()
+            .map((d) => ({ date: d, success_count: dayMap[d] }));
 
-    Object.keys(dayMap)
-        .sort()
-        .forEach((d) => byDay.push({ date: d, success_count: dayMap[d] }));
+        // Среднее за последнюю неделю
+        const last7Days = byDay.slice(-7);
+        const avgWeek =
+            last7Days.reduce((sum, d) => sum + d.success_count, 0) /
+            (last7Days.length || 1);
 
-    const last7Days = byDay.slice(-7);
-    const avgWeek =
-        last7Days.reduce((sum, d) => sum + d.success_count, 0) /
-        (last7Days.length || 1);
+        // 🏢 Топ компаний
+        const companyMap: Record<string, number> = {};
+        allResponses.forEach((r: any) => {
+            if (r.status !== "success") return;
+            const company = r.company || "Неизвестно";
+            companyMap[company] = (companyMap[company] || 0) + 1;
+        });
 
-    const companyMap: Record<string, number> = {};
-    allResponses.forEach((r: any) => {
-        if (r.status !== "success") return;
-        const company = r.company || "Неизвестно";
-        companyMap[company] = (companyMap[company] || 0) + 1;
-    });
+        const topCompanies = Object.entries(companyMap)
+            .map(([company, success_count]) => ({ company, success_count }))
+            .sort((a, b) => b.success_count - a.success_count)
+            .slice(0, 5);
 
-    const topCompanies = Object.entries(companyMap)
-        .map(([company, success_count]) => ({ company, success_count }))
-        .sort((a, b) => b.success_count - a.success_count)
-        .slice(0, 5);
-
-    res.json({ byDay, avgWeek, topCompanies });
+        res.json({ byDay, avgWeek, topCompanies });
+    } catch (err) {
+        console.error("❌ Ошибка получения аналитики из БД:", err);
+        res.status(500).json({ message: "Ошибка получения аналитики" });
+    }
 });
+
 
 
 let botStatus = "idle";
