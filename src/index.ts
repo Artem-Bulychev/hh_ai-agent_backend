@@ -241,13 +241,16 @@ async function autoRespond() {
         let responses = 0;
 
         for (const vac of vacancies) {
-            // 🔹 оставляем только remote
+            // 🔹 оставляем только remote (если нужно)
             if (!vac.schedule || vac.schedule.id !== "remote") continue;
 
             const id = vac.id.toString();
+            const vacancyName = vac.name;
+            const companyName = vac.employer?.name || "Неизвестно";
+
             if (respondedVacancies.has(id)) continue;
 
-            console.log("🏷 Вакансия:", vac.name, "| ID:", id, "| Компания:", vac.employer?.name);
+            console.log("🏷 Вакансия:", vacancyName, "| ID:", id, "| Компания:", companyName);
 
             let status: "success" | "fail" = "fail";
             let errorMsg: string | undefined = undefined;
@@ -270,6 +273,7 @@ async function autoRespond() {
                 console.error(`❌ Ошибка отклика на ${id}:`, errorMsg);
             }
 
+            // 🔹 Сохраняем в локальные логи
             const logEntry: VacancyResponseLog = {
                 id: Math.random().toString(36).substring(2, 9),
                 vacancyId: id,
@@ -280,11 +284,10 @@ async function autoRespond() {
             logs.push(logEntry);
             saveLogs();
 
-
+            // 🔹 Сохраняем в базу PostgreSQL
             await db.query(
                 "INSERT INTO responses (vacancy, company, status) VALUES ($1, $2, $3)",
-                // @ts-ignore
-                [vacancy, company, status]
+                [vacancyName, companyName, status]
             );
 
             respondedVacancies.add(id);
