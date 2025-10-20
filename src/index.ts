@@ -227,6 +227,7 @@ async function autoRespond() {
     lastRunTime = new Date().toISOString();
 
     console.log("🤖 Авто-отклик запущен...");
+
     try {
         const { data } = await axios.get("https://api.hh.ru/vacancies", {
             params: { text: "frontend", per_page: 50 },
@@ -234,16 +235,21 @@ async function autoRespond() {
         });
 
         const vacancies = data.items || [];
+        console.log(`📄 Получено вакансий: ${vacancies.length}`);
+
         let responses = 0;
 
         for (const vac of vacancies) {
-            if (responses >= MAX_RESPONSES) break;
+            // 🔹 оставляем только remote
             if (!vac.schedule || vac.schedule.id !== "remote") continue;
 
             const id = vac.id.toString();
             if (respondedVacancies.has(id)) continue;
 
+            console.log("🏷 Вакансия:", vac.name, "| ID:", id, "| Компания:", vac.employer?.name);
+
             let status: "success" | "fail" = "fail";
+            let errorMsg: string | undefined = undefined;
 
             try {
                 const params = new URLSearchParams();
@@ -256,35 +262,32 @@ async function autoRespond() {
                 });
 
                 status = "success";
-                logs.push({
-                    id: Math.random().toString(36).substring(2, 9),
-                    vacancyId: id,
-                    timestamp: new Date().toISOString(),
-                    status,
-                });
-
-                db.prepare(
-                    "INSERT INTO responses (vacancy, company, status) VALUES (?, ?, ?)"
-                ).run(vac.name, vac.employer?.name || "Неизвестно", status);
-
-                respondedVacancies.add(id);
+                console.log(`✅ Отклик отправлен на вакансию: ${id}`);
                 responses++;
             } catch (err: any) {
-                logs.push({
-                    id: Math.random().toString(36).substring(2, 9),
-                    vacancyId: id,
-                    timestamp: new Date().toISOString(),
-                    status: "fail",
-                    error: err.response?.data?.description || err.message,
-                });
+                errorMsg = err.response?.data?.description || err.message;
+                console.error(`❌ Ошибка отклика на ${id}:`, errorMsg);
             }
 
+            const logEntry: VacancyResponseLog = {
+                id: Math.random().toString(36).substring(2, 9),
+                vacancyId: id,
+                timestamp: new Date().toISOString(),
+                status,
+                error: errorMsg,
+            };
+            logs.push(logEntry);
             saveLogs();
-            await new Promise((r) => setTimeout(r, RESPONSE_INTERVAL));
+
+            db.prepare(
+                "INSERT INTO responses (vacancy, company, status) VALUES (?, ?, ?)"
+            ).run(vac.name, vac.employer?.name || "Неизвестно", status);
+
+            respondedVacancies.add(id);
+            await new Promise(r => setTimeout(r, RESPONSE_INTERVAL));
         }
 
-
-        console.log(`✅ Завершено: ${responses} откликов отправлено.`);
+        console.log(`✅ Завершено: ${responses} успешных откликов отправлено.`);
     } catch (err) {
         console.error("❌ Ошибка автоответчика:", err);
     } finally {
