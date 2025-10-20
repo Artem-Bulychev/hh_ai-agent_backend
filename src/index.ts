@@ -329,9 +329,10 @@ app.get("/logs", async (req, res) => {
 // =====================================================
 // 📊 Аналитика
 // =====================================================
-app.get("/analytics", (req, res) => {
+app.get("/analytics", async (req, res) =>  {
     try {
-        const allResponses = db.prepare("SELECT * FROM responses").all();
+        const result = await db.query("SELECT * FROM responses ORDER BY id DESC");
+        const allResponses = result.rows;
 
         // 📅 Успешные отклики по дням
         const dayMap: Record<string, number> = {};
