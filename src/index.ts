@@ -305,6 +305,53 @@ app.get("/logs", (req, res) => {
     });
 });
 
+// =====================================================
+// 📊 Аналитика
+// =====================================================
+app.get("/analytics", (req, res) => {
+    try {
+        const allResponses = db.prepare("SELECT * FROM responses").all();
+
+        // Успешные отклики по дням
+        const byDay: { date: string; success_count: number }[] = [];
+        const dayMap: Record<string, number> = {};
+
+        allResponses.forEach((r: any) => {
+            if (r.status !== "success") return;
+            const day = new Date(r.created_at).toISOString().split("T")[0];
+            dayMap[day] = (dayMap[day] || 0) + 1;
+        });
+
+        Object.keys(dayMap)
+            .sort()
+            .forEach((d) => byDay.push({ date: d, success_count: dayMap[d] }));
+
+        // Среднее за неделю (7 последних дней)
+        const last7Days = byDay.slice(-7);
+        const avgWeek =
+            last7Days.reduce((sum, d) => sum + d.success_count, 0) /
+            (last7Days.length || 1);
+
+        // Топ компаний по успешным откликам
+        const companyMap: Record<string, number> = {};
+        allResponses.forEach((r: any) => {
+            if (r.status !== "success") return;
+            const company = r.company || "Неизвестно";
+            companyMap[company] = (companyMap[company] || 0) + 1;
+        });
+        const topCompanies = Object.entries(companyMap)
+            .map(([company, success_count]) => ({ company, success_count }))
+            .sort((a, b) => b.success_count - a.success_count)
+            .slice(0, 5);
+
+        res.json({ byDay, avgWeek, topCompanies });
+    } catch (err) {
+        console.error("❌ Ошибка генерации аналитики:", err);
+        res.status(500).json({ message: "Ошибка аналитики" });
+    }
+});
+
+
 let botStatus = "idle";
 app.get("/run-bot", async (req, res) => {
     if (isBotRunning) {
