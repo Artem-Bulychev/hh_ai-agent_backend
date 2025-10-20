@@ -4,8 +4,9 @@ import cors from "cors";
 import axios from "axios";
 import fs from "fs";
 import path from "path";
+
 // @ts-ignore
-import db from "../db.js";
+import db from "../db";
 
 dotenv.config();
 
@@ -279,9 +280,12 @@ async function autoRespond() {
             logs.push(logEntry);
             saveLogs();
 
-            db.prepare(
-                "INSERT INTO responses (vacancy, company, status) VALUES (?, ?, ?)"
-            ).run(vac.name, vac.employer?.name || "Неизвестно", status);
+
+            await db.query(
+                "INSERT INTO responses (vacancy, company, status) VALUES ($1, $2, $3)",
+                // @ts-ignore
+                [vacancy, company, status]
+            );
 
             respondedVacancies.add(id);
             await new Promise(r => setTimeout(r, RESPONSE_INTERVAL));
@@ -302,7 +306,9 @@ async function autoRespond() {
 // =====================================================
 app.get("/logs", (req, res) => {
     try {
-        const allResponses = db.prepare("SELECT * FROM responses ORDER BY id DESC").all();
+        // @ts-ignore
+        const result = await db.query("SELECT * FROM responses ORDER BY id DESC");
+        const allResponses = result.rows;
 
         const totalSuccess = allResponses.filter((r: any) => r.status === "success").length;
         const totalFail = allResponses.filter((r: any) => r.status === "fail").length;
@@ -310,6 +316,7 @@ app.get("/logs", (req, res) => {
         res.json({
             logs: allResponses,
             runCount: allResponses.length,
+            // @ts-ignore
             lastRun: allResponses.length > 0 ? allResponses[allResponses.length - 1].created_at : null,
             totalSuccess,
             totalFail,
